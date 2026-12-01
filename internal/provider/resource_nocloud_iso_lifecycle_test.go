@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -922,6 +923,119 @@ func TestNoCloudISORetainedTaskUnknownStatusIsError(t *testing.T) {
 	}
 	if want := []string{"GET /api2/json/nodes/pve/tasks/UPID:pve:delete-1/status"}; !reflect.DeepEqual(calls, want) {
 		t.Fatalf("unknown retained status must abort after one poll: got %v", calls)
+	}
+	handler.assert(t)
+}
+
+// TestNoCloudISORetainedTaskEvictedFallsBackToVolumeCheck proves that when
+// Proxmox rotated out a finished task's log (HTTP 400 `{"upid":"no such task"}`
+// or 404), retained task reconciliation falls back to the authoritative
+// storage content check while other HTTP 400 task errors still fail closed.
+func TestNoCloudISORetainedTaskEvictedFallsBackToVolumeCheck(t *testing.T) {
+	handler := &lifecycleHandler{}
+	var seedExists atomic.Bool
+	var taskError atomic.Pointer[string]
+	noSuchTask := "no such task"
+	taskError.Store(&noSuchTask)
+	var calls []string
+	takeCalls := func() []string {
+		out := append([]string(nil), calls...)
+		calls = nil
+		return out
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !handler.auth(w, r) {
+			return
+		}
+		calls = append(calls, r.Method+" "+r.URL.EscapedPath())
+		switch {
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api2/json/nodes/pve/tasks/UPID:pve:delete-1/status":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			if err := json.NewEncoder(w).Encode(map[string]any{
+				"data":    nil,
+				"errors":  map[string]string{"upid": *taskError.Load()},
+				"message": "Parameter verification failed.\n",
+			}); err != nil {
+				handler.fail(w, "encode task error: %v", err)
+			}
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api2/json/nodes/pve/storage/local/content":
+			items := []any{}
+			if seedExists.Load() {
+				items = append(items, map[string]any{"volid": "local:iso/seed.iso", "format": "iso", "size": 393216, "content": "iso"})
+			}
+			handler.envelope(w, items)
+		default:
+			handler.fail(w, "unexpected request: %s %s", r.Method, r.URL.String())
+		}
+	}))
+	defer server.Close()
+
+	res := &NoCloudISOResource{client: testLifecycleClient(t, server)}
+	schema := testResourceSchema(t, res)
+	stateModel := noCloudISOModel{
+		ID:       types.StringValue("pve/local/local:iso/seed.iso"),
+		Node:     types.StringValue("pve"),
+		Storage:  types.StringValue("local"),
+		Filename: types.StringValue("seed.iso"),
+		VolumeID: types.StringValue("local:iso/seed.iso"),
+	}
+	seedPrivate := func() *resource.DeleteResponse {
+		holder := &resource.DeleteResponse{State: testResourceState(t, schema, stateModel)}
+		initializeResourcePrivate(t, holder)
+		if diags := holder.Private.SetKey(context.Background(), noCloudISOTasksKey, []byte(`{"delete_task_upid":"UPID:pve:delete-1"}`)); diags.HasError() {
+			t.Fatalf("seed private state: %v", diags)
+		}
+		return holder
+	}
+
+	// 1. Refresh when task was evicted and ISO is already gone removes state.
+	holder := seedPrivate()
+	readGone := resource.ReadResponse{State: holder.State, Private: holder.Private}
+	res.Read(context.Background(), resource.ReadRequest{State: holder.State, Private: holder.Private}, &readGone)
+	if readGone.Diagnostics.HasError() || !readGone.State.Raw.IsNull() {
+		t.Fatalf("expected evicted task with missing ISO to remove state, diags=%v raw=%v", readGone.Diagnostics, readGone.State.Raw)
+	}
+	if want := []string{"GET /api2/json/nodes/pve/tasks/UPID:pve:delete-1/status", "GET /api2/json/nodes/pve/storage/local/content"}; !reflect.DeepEqual(takeCalls(), want) {
+		t.Fatalf("unexpected calls on missing ISO refresh")
+	}
+
+	// 2. Refresh when task was evicted but ISO still exists keeps state and clears retained UPID.
+	seedExists.Store(true)
+	holder = seedPrivate()
+	readPresent := resource.ReadResponse{State: holder.State, Private: holder.Private}
+	res.Read(context.Background(), resource.ReadRequest{State: holder.State, Private: holder.Private}, &readPresent)
+	if readPresent.Diagnostics.HasError() || readPresent.State.Raw.IsNull() {
+		t.Fatalf("expected evicted task with present ISO to keep state, diags=%v", readPresent.Diagnostics)
+	}
+	retained, privateDiags := readPresent.Private.GetKey(context.Background(), noCloudISOTasksKey)
+	if privateDiags.HasError() || string(retained) != `{}` {
+		t.Fatalf("expected cleared retained UPID, got %q diags=%v", retained, privateDiags)
+	}
+	takeCalls()
+
+	// 3. Delete when task was evicted and ISO is already gone succeeds idempotently.
+	seedExists.Store(false)
+	delGone := seedPrivate()
+	res.Delete(context.Background(), resource.DeleteRequest{State: delGone.State, Private: delGone.Private}, delGone)
+	if delGone.Diagnostics.HasError() {
+		t.Fatalf("expected evicted task delete with missing ISO to succeed, diags=%v", delGone.Diagnostics)
+	}
+	if want := []string{"GET /api2/json/nodes/pve/tasks/UPID:pve:delete-1/status", "GET /api2/json/nodes/pve/storage/local/content"}; !reflect.DeepEqual(takeCalls(), want) {
+		t.Fatalf("unexpected calls on evicted task delete")
+	}
+
+	// 4. Unrelated HTTP 400 task errors still fail closed without reading storage content.
+	invalidFormat := "invalid format"
+	taskError.Store(&invalidFormat)
+	delBad := seedPrivate()
+	res.Delete(context.Background(), resource.DeleteRequest{State: delBad.State, Private: delBad.Private}, delBad)
+	if !delBad.Diagnostics.HasError() || !containsDiagnostic(delBad.Diagnostics, "invalid format") {
+		t.Fatalf("expected unrelated 400 task error to fail, got %v", delBad.Diagnostics)
+	}
+	if want := []string{"GET /api2/json/nodes/pve/tasks/UPID:pve:delete-1/status"}; !reflect.DeepEqual(takeCalls(), want) {
+		t.Fatalf("unrelated 400 task error must abort before content check")
 	}
 	handler.assert(t)
 }

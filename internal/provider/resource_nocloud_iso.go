@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 
@@ -392,12 +393,15 @@ func (r *NoCloudISOResource) Delete(ctx context.Context, req resource.DeleteRequ
 }
 
 // taskFinished reports whether a retained task reached a terminal state.
-// Only the known running/stopped states classify; unknown or missing status
-// values are retryable errors, and a poll or transport failure is likewise an
-// unknown condition, never success.
+// Proxmox keeps active tasks addressable and returns HTTP 400 `no such task`
+// (or 404) once a finished task's log rotates out; other poll/transport errors
+// and unknown status values remain retryable errors.
 func (r *NoCloudISOResource) taskFinished(ctx context.Context, node, upid string) (bool, error) {
 	status, err := r.client.GetNodeTaskStatus(ctx, node, upid)
 	if err != nil {
+		if isMissingNodeTaskError(err) {
+			return true, nil
+		}
 		return false, fmt.Errorf("unable to poll retained task %q: %w", upid, err)
 	}
 	finished, err := nodeTaskFinished(status, upid)
@@ -405,6 +409,21 @@ func (r *NoCloudISOResource) taskFinished(ctx context.Context, node, upid string
 		return false, err
 	}
 	return finished, nil
+}
+
+func isMissingNodeTaskError(err error) bool {
+	if errors.Is(err, errNotFound) {
+		return true
+	}
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadRequest || apiErr.Message == "" {
+		return false
+	}
+	var fields map[string]string
+	if json.Unmarshal([]byte(apiErr.Message), &fields) != nil {
+		return false
+	}
+	return fields["upid"] == "no such task"
 }
 
 func readNoCloudISOTasks(ctx context.Context, private privateStateReader) (noCloudISOTasks, diag.Diagnostics) {
