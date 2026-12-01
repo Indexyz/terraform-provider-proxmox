@@ -1,3 +1,19 @@
+## 0.7.3 (2026-12-01)
+
+FEATURES:
+
+- Add `proxmox_storage_contents` data source to list volume content of a storage on a node (`/nodes/{node}/storage/{storage}/content`) with optional `content` filtering and deterministic `volid` ordering.
+
+FIXES:
+
+- Treat rotated-out retained `proxmox_nocloud_iso` task UPIDs (HTTP 400 `upid: no such task` or 404) as finished and fall back to the authoritative storage volume existence check during refresh and destroy, while keeping other HTTP 400 task errors fail-closed.
+
+## 0.7.2 (2026-11-24)
+
+FIXES:
+
+- Continue QEMU VMID allocation when Proxmox reports that the candidate guest ID is already in use.
+
 ## 0.7.1 (2026-10-16)
 
 FIXES:
