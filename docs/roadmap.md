@@ -2,6 +2,7 @@
 
 ## 已完成
 
+- `proxmox_nocloud_iso` 保留任务轮询识别 Proxmox 已轮转清理的任务记录（HTTP 400 `{"upid":"no such task"}` / 404），将其视为已结束并回退到权威存储卷存在性检查，同时保持其余 HTTP 400 参数/传输错误 fail-closed。
 - QEMU VMID 分配识别 `/cluster/nextid` 返回的 HTTP 400 `guest ID N is already in use`，继续检查下一个候选 ID。资源生命周期测试覆盖连续遇到两种占用响应后成功创建 VM。
 - 扫描项目结构、Provider 配置、HTTP client、资源、数据源、QEMU VM typed/raw 映射、文档生成和 CI/e2e 工具链。
 - 新增 `docs/codebase.md`，整理开发者向代码库说明、API surface、资源/数据源职责、QEMU 扩展边界、测试与 CI 入口、已有 spec/plan 归档，并记录 `AGENTS.md` 中的贡献约束。
