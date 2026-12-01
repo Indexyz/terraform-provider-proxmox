@@ -176,6 +176,7 @@ func (p *ProxmoxProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewNodeDNSDataSource,
 		NewNodeTimeDataSource,
 		NewStorageDataSource,
+		NewStorageContentsDataSource,
 		NewStoragesDataSource,
 		NewUserDataSource,
 		NewUsersDataSource,

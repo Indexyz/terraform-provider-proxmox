@@ -91,6 +91,7 @@ See [Provider configuration and troubleshooting](docs/guides/provider-configurat
 - `proxmox_role`
 - `proxmox_roles`
 - `proxmox_storage`
+- `proxmox_storage_contents`
 - `proxmox_storages`
 - `proxmox_user`
 - `proxmox_users`

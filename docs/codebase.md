@@ -237,6 +237,7 @@ QEMU VM 映射代码的核心边界：typed schema 覆盖常见配置，raw 保�
 | `proxmox_role` | `data_source_role.go` | `GET /access/roles/{roleid}`。 |
 | `proxmox_roles` | `data_source_roles.go` | `GET /access/roles`。 |
 | `proxmox_storage` | `data_source_storage.go` | `GET /storage/{storage}`。 |
+| `proxmox_storage_contents` | `data_source_storage_contents.go` | `GET /nodes/{node}/storage/{storage}/content`，按 `content` 过滤、按 `volid` 排序。 |
 | `proxmox_storages` | `data_source_storages.go` | `GET /storage`。 |
 | `proxmox_user` | `data_source_user.go` | `GET /access/users/{userid}`。 |
 | `proxmox_users` | `data_source_users.go` | `GET /access/users`。 |
@@ -257,7 +258,7 @@ make generate
 2. `terraform fmt -recursive ../examples/` 格式化 Terraform 示例。
 3. `tfplugindocs generate --provider-dir .. -provider-name proxmox` 生成 `docs/index.md`、`docs/resources/`、`docs/data-sources/`。
 
-示例来源约定：`examples/provider/provider.tf` 进入 provider 首页；`examples/resources/<完整资源名>/resource.tf` 进入资源页；`examples/data-sources/<完整数据源名>/data-source.tf` 进入数据源页。当前 26 个资源和 21 个数据源均有对应示例。
+示例来源约定：`examples/provider/provider.tf` 进入 provider 首页；`examples/resources/<完整资源名>/resource.tf` 进入资源页；`examples/data-sources/<完整数据源名>/data-source.tf` 进入数据源页。当前 26 个资源和 22 个数据源均有对应示例。
 
 注意：本地运行 `make generate` 需要 Terraform CLI；CI 的 `generate` job 会安装 Terraform 并检查生成后是否有未提交 diff。指南源码手工维护在 `templates/guides/`，由 tfplugindocs 渲染到 `docs/guides/`；不要只编辑生成结果。
 
